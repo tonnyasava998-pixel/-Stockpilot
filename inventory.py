@@ -37,14 +37,19 @@ def initialize():
             product_id INTEGER NOT NULL REFERENCES products(id),
             quantity INTEGER NOT NULL CHECK(quantity>0), unit_price REAL NOT NULL,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP);''')
+        c.execute('BEGIN IMMEDIATE')
+        cols={r['name'] for r in c.execute('PRAGMA table_info(sales)')}
+        if 'sold_by' not in cols: c.execute('ALTER TABLE sales ADD COLUMN sold_by TEXT')
+        if 'seller_name' not in cols: c.execute('ALTER TABLE sales ADD COLUMN seller_name TEXT')
         if not c.execute('SELECT COUNT(*) FROM products').fetchone()[0]:
             c.executemany('INSERT INTO products(sku,name,category,price,quantity,reorder_level) VALUES(?,?,?,?,?,?)', SEED)
 
 
-def state(role):
+def state(role, username=None, all_sales=True):
     with connect() as c:
         products = [dict(r) for r in c.execute('SELECT * FROM products ORDER BY id')]
-        sales = [dict(r) for r in c.execute('SELECT s.*,p.name FROM sales s JOIN products p ON p.id=s.product_id ORDER BY s.id DESC')]
+        sql='SELECT s.*,p.name FROM sales s JOIN products p ON p.id=s.product_id'
+        sales = [dict(r) for r in c.execute(sql+(' WHERE s.sold_by=?' if not all_sales else '')+' ORDER BY s.id DESC', (username,) if not all_sales else ())]
     return {'products': products, 'sales': sales, 'role': role}
 
 
@@ -70,7 +75,7 @@ def product_fields(b):
     return (*values,numeric(b.get('price'),integer=False),numeric(b.get('quantity')),numeric(b.get('reorder_level')))
 
 
-def mutate(action, b, role):
+def mutate(action, b, role, username=None, seller_name=None):
     if action not in ('add','edit','restock','sell'):
         raise ValueError('Unknown action.')
     if role != 'owner' and action != 'sell':
@@ -106,7 +111,7 @@ def mutate(action, b, role):
                 if qty>p['quantity']:
                     raise ValueError('Insufficient stock or invalid product.')
                 c.execute('UPDATE products SET quantity=quantity-? WHERE id=?',(qty,pid))
-                c.execute('INSERT INTO sales(product_id,quantity,unit_price) VALUES(?,?,?)',(pid,qty,p['price']))
+                c.execute('INSERT INTO sales(product_id,quantity,unit_price,sold_by,seller_name) VALUES(?,?,?,?,?)',(pid,qty,p['price'],username,seller_name))
 
 
 def backup_bytes():
